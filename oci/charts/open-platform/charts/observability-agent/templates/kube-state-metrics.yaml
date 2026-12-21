@@ -82,6 +82,13 @@ spec:
             - --port={{ .Values.kubeStateMetrics.port }}
             - --telemetry-port=8081
             - --resources={{ join "," .Values.kubeStateMetrics.collectors }}
+            {{- with .Values.kubeStateMetrics.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.kubeStateMetrics.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - {name: metrics, containerPort: {{ .Values.kubeStateMetrics.port }}}
           securityContext:

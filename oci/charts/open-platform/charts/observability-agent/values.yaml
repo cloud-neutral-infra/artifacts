@@ -11,6 +11,29 @@ nodeExporter:
     tag: "v1.8.2@sha256:4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706"
     pullPolicy: IfNotPresent
   port: 9100
+  # Dashboard-required collectors (disable unused collectors such as systemd, hwmon, thermal, zfs, btrfs, nfs, etc.).
+  collectors:
+    disableDefaults: true
+    enabled:
+      - cpu
+      - meminfo
+      - loadavg
+      - filesystem
+      - diskstats
+      - netdev
+      - netclass
+      - netstat
+      - sockstat
+      - stat
+      - filefd
+      - uname
+  env:
+    - name: GOMEMLIMIT
+      value: "32MiB"
+    - name: GOGC
+      value: "50"
+  # Leave empty to fall back to top-level .Values.resources for backward compatibility.
+  resources: {}
 
 vector:
   enabled: true
@@ -61,16 +84,30 @@ nodeSelector:
   kubernetes.io/os: linux
 tolerations:
   - operator: Exists
+
 kubeStateMetrics:
   enabled: false
   image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.20.0@sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
   port: 8080
-  collectors: [nodes, namespaces, pods, deployments, daemonsets, statefulsets, replicasets, services, persistentvolumeclaims, persistentvolumes]
+  # Dashboard-required 7 resources (drops unused replicasets, persistentvolumeclaims, persistentvolumes).
+  collectors: [nodes, namespaces, pods, deployments, daemonsets, statefulsets, services]
+  extraArgs: []
+  env:
+    - name: GOMEMLIMIT
+      value: "32MiB"
+    - name: GOGC
+      value: "50"
   resources:
     requests: {cpu: 25m, memory: 64Mi}
     limits: {cpu: 200m, memory: 256Mi}
+
 processExporter:
   enabled: false
+  # When true (and nodeExporter.enabled is true), process-exporter runs as a
+  # co-located sidecar container inside the node DaemonSet Pod, sharing the
+  # read-only /host/proc mount while keeping independent probes and resources.
+  # Defaults to false so legacy releases keep separate DaemonSets on upgrade.
+  coLocateWithNodeExporter: false
   nameOverride: ""
   fullnameOverride: ""
   image:
@@ -81,6 +118,15 @@ processExporter:
   service: {port: 9256}
   serviceAccount: {create: true, name: ""}
   hostProcPath: /proc
+  children: false
+  threads: false
+  recheck: false
+  gatherSmaps: false
+  env:
+    - name: GOMEMLIMIT
+      value: "20MiB"
+    - name: GOGC
+      value: "50"
   # Health must not trigger synchronous /metrics host-process collection.
   probes:
     startup:
@@ -105,22 +151,48 @@ processExporter:
       timeoutSeconds: 3
       failureThreshold: 5
   resources:
-    requests: {cpu: 25m, memory: 64Mi}
-    limits: {cpu: 200m, memory: 256Mi}
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {cpu: 80m, memory: 48Mi}
   podSecurityContext:
     runAsNonRoot: true
     runAsUser: 65534
     runAsGroup: 65534
     seccompProfile: {type: RuntimeDefault}
+  # Strict process-group whitelist matching live prod-k3s-v6 workloads (no ".+" wildcard).
   processNames:
-    - name: "{{.Comm}}"
-      cmdline: ['.+']
+    - name: k3s-server
+      cmdline: ['(^|/)k3s[- ]server(\s|$)']
+    - name: containerd
+      cmdline: ['(^|/)containerd(\s|$)']
+    - name: coredns
+      cmdline: ['(^|/)coredns(\s|$)']
+    - name: metrics-server
+      cmdline: ['(^|/)metrics-server(\s|$)']
+    - name: vault
+      cmdline: ['(^|/)vault(\s|$)']
+    - name: traefik
+      cmdline: ['(^|/)traefik(\s|$)']
+    - name: postgres
+      cmdline: ['(^|/)postgres(\s|$)']
+    - name: cloudflared
+      cmdline: ['(^|/)cloudflared(\s|$)']
+    - name: flux-controllers
+      cmdline: ['(^|/)(source-controller|kustomize-controller|helm-controller)(\s|$)']
+    - name: external-secrets
+      cmdline: ['(^|/)external-secrets(\s|$)']
+    - name: flagger
+      cmdline: ['(^|/)flagger(\s|$)']
+    - name: otelcol
+      cmdline: ['(^|/)(otelcol-lite|otelcol-contrib)(\s|$)']
+    - name: web-saas-apps
+      cmdline: ['(^|/)(next-server|docs-svc|xconnect-controller)(\s|$)']
   networkPolicy:
     enabled: true
     podSelector: {}
 
-# Probe and remote-write components are independently selectable and stay off
-# unless an environment's observability-agent HelmRelease enables them.
+# Official blackbox_exporter is retained (optional, independent Deployment)
+# because dashboards depend on probe_ssl_earliest_cert_expiry, which OTel
+# httpcheckreceiver does not natively emit in Prometheus probe_* schema.
 blackboxExporter:
   enabled: false
   image:
@@ -130,6 +202,11 @@ blackboxExporter:
     pullPolicy: IfNotPresent
   port: 9115
   modules: {}
+  env:
+    - name: GOMEMLIMIT
+      value: "24MiB"
+    - name: GOGC
+      value: "50"
   resources:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {cpu: 100m, memory: 128Mi}
@@ -157,6 +234,132 @@ vmagent:
     requests: {cpu: 20m, memory: 64Mi}
     limits: {cpu: 300m, memory: 256Mi}
   bufferSizeLimit: 1Gi
+
+# Isolated OpenTelemetry Collector Lite Deployment (NEVER co-located with the
+# host-mount DaemonSet; no hostNetwork, no /host/proc, /host/sys or /host/root).
+otelCollector:
+  enabled: false
+  nameOverride: ""
+  fullnameOverride: ""
+  image:
+    repository: ghcr.io/cloud-neutral-infra/otelcol-lite
+    tag: "0.114.0"
+    # Pin sha256:... in GitOps values once the image is published to GHCR.
+    # Rollback: override repository to otel/opentelemetry-collector-contrib and tag/digest to 0.114.0.
+    digest: ""
+    pullPolicy: IfNotPresent
+  configPath: /etc/otelcol/config.yaml
+  service:
+    # Override to "observability-otel-collector" when replacing a standalone collector Service.
+    name: ""
+    type: ClusterIP
+    grpcPort: 4317
+    httpPort: 4318
+    healthPort: 13133
+    # Optional custom selectorLabels map (default matches Deployment pod labels).
+    selectorLabels: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile: {type: RuntimeDefault}
+  rbac:
+    create: true
+    serviceAccountName: ""
+    # Grants read-only GET on nodes/metrics for kubelet/cAdvisor HTTPS scraping.
+    cadvisorNodesMetrics: true
+  persistence:
+    enabled: true
+    # Set to an existing PVC name (e.g. "otel-collector-queue") to reuse it without recreating.
+    existingClaim: ""
+    # Optional explicit PVC name when creating a new PVC.
+    name: ""
+    storageClassName: local-path
+    accessModes: [ReadWriteOnce]
+    size: 1Gi
+    mountPath: /var/lib/otelcol/queue
+    emptyDirSizeLimit: 256Mi
+  fileStorage:
+    fsync: false
+    compaction:
+      onStart: true
+      onRebound: true
+      reboundNeededThresholdMib: 64
+      reboundTriggerThresholdMib: 128
+      maxTransactionSize: 65536
+  memoryLimiter:
+    checkInterval: 1s
+    limitMib: 88
+    spikeLimitMib: 24
+  batch:
+    sendBatchSize: 512
+    timeout: 15s
+  resource:
+    environment: prod
+    clusterName: ""
+    extraAttributes: []
+  exporter:
+    endpoint: ""
+    protocol: "http/protobuf"
+    encoding: proto
+    compression: gzip
+    timeout: 15s
+    basicAuth:
+      enabled: true
+      existingSecret: ""
+      usernameKey: username
+      passwordKey: password
+    queue:
+      enabled: true
+      numConsumers: 2
+      queueSize: 256
+    retry:
+      enabled: true
+      initialInterval: 2s
+      maxInterval: 30s
+      maxElapsedTime: 0s
+  scrape:
+    defaultInterval: 60s
+    nodeExporter:
+      enabled: true
+      target: ""
+      nodeName: ""
+      instance: ""
+      interval: ""
+    processExporter:
+      enabled: false
+      target: ""
+      instance: ""
+      interval: ""
+    kubeStateMetrics:
+      enabled: true
+      target: ""
+      interval: ""
+    cadvisor:
+      enabled: false
+      interval: 120s
+      # Parameterized host (no hardcoded IP). Set nodeIP or nodeHost when enabled.
+      nodeIP: ""
+      nodeHost: ""
+      port: 10250
+      nodeName: ""
+      instance: ""
+    extraJobs: []
+  # Optional raw config.yaml override (replaces rendered config template verbatim).
+  configOverride: ""
+  env:
+    - name: GOMEMLIMIT
+      value: "80MiB"
+    - name: GOGC
+      value: "50"
+  envFrom: []
+  secretEnv: []
+  telemetry:
+    logLevel: info
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {cpu: 200m, memory: 128Mi}
 
 # Workload autoscaling (helpers: templates/_autoscaling.tpl, canonical in
 # oci/charts/library/workload-autoscaling). VPA renders only where the VPA API exists.

@@ -1,0 +1,158 @@
+# Reference 2C4G node profile for observability-agent v1.3.0.
+# Total requests: 60m CPU / 136Mi RAM (limits: 480m CPU / 288Mi RAM).
+# Copy into environment GitOps HelmRelease values and pin immutable image digests.
+
+fullnameOverride: observability-agent
+
+nodeExporter:
+  enabled: true
+  hostMetrics: true
+  hostNetwork: true
+  listenOnNodeIP: true
+  image:
+    repository: quay.io/prometheus/node-exporter
+    tag: "v1.12.1@sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0"
+  collectors:
+    disableDefaults: true
+    enabled:
+      - cpu
+      - meminfo
+      - loadavg
+      - filesystem
+      - diskstats
+      - netdev
+      - netclass
+      - netstat
+      - sockstat
+      - stat
+      - filefd
+      - uname
+  env:
+    - name: GOMEMLIMIT
+      value: "32MiB"
+    - name: GOGC
+      value: "50"
+  resources:
+    requests: {cpu: 15m, memory: 24Mi}
+    limits: {cpu: 100m, memory: 48Mi}
+
+processExporter:
+  enabled: true
+  coLocateWithNodeExporter: true
+  hostProcPath: /proc
+  children: false
+  threads: false
+  recheck: false
+  gatherSmaps: false
+  env:
+    - name: GOMEMLIMIT
+      value: "20MiB"
+    - name: GOGC
+      value: "50"
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {cpu: 80m, memory: 48Mi}
+
+kubeStateMetrics:
+  enabled: true
+  collectors: [nodes, namespaces, pods, deployments, daemonsets, statefulsets, services]
+  env:
+    - name: GOMEMLIMIT
+      value: "32MiB"
+    - name: GOGC
+      value: "50"
+  resources:
+    requests: {cpu: 15m, memory: 32Mi}
+    limits: {cpu: 100m, memory: 64Mi}
+
+# Official blackbox_exporter remains disabled by default on 2C4G nodes.
+# Re-enable when probe_ssl_earliest_cert_expiry or HTTP status probes are required.
+blackboxExporter:
+  enabled: false
+  env:
+    - name: GOMEMLIMIT
+      value: "24MiB"
+    - name: GOGC
+      value: "50"
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {cpu: 100m, memory: 64Mi}
+
+vmagent:
+  enabled: false
+
+vector:
+  enabled: false
+
+# Isolated OTel Collector Lite Deployment (NO hostNetwork, NO /host/proc).
+otelCollector:
+  enabled: true
+  fullnameOverride: observability-otel-collector
+  image:
+    repository: ghcr.io/cloud-neutral-infra/otelcol-lite
+    tag: "0.114.0"
+    # Pin sha256 digest after GHCR publish.
+    # Rollback: otel/opentelemetry-collector-contrib:0.114.0@sha256:37fa87091cfaaec7234a27e4e395a40c31c2bfaea97a349a4afef6d9e9681197
+    digest: ""
+  service:
+    name: observability-otel-collector
+    grpcPort: 4317
+    httpPort: 4318
+    healthPort: 13133
+  persistence:
+    enabled: true
+    existingClaim: otel-collector-queue
+    mountPath: /var/lib/otelcol/queue
+  fileStorage:
+    fsync: false
+    compaction:
+      onStart: true
+      onRebound: true
+      reboundNeededThresholdMib: 64
+      reboundTriggerThresholdMib: 128
+      maxTransactionSize: 65536
+  memoryLimiter:
+    checkInterval: 1s
+    limitMib: 88
+    spikeLimitMib: 24
+  batch:
+    sendBatchSize: 512
+    timeout: 15s
+  resource:
+    environment: prod
+    clusterName: example-2c4g
+  exporter:
+    endpoint: "https://obs-ingest.example.com/ingest/otlp"
+    protocol: "http/protobuf"
+    basicAuth:
+      enabled: true
+      existingSecret: obs-ingest-writer
+      usernameKey: username
+      passwordKey: password
+    queue:
+      enabled: true
+      numConsumers: 2
+      queueSize: 256
+  scrape:
+    defaultInterval: 60s
+    nodeExporter:
+      enabled: true
+    processExporter:
+      enabled: true
+    kubeStateMetrics:
+      enabled: true
+    # Enable in GitOps with the node's real internal IP/hostname (never hardcode here).
+    cadvisor:
+      enabled: false
+      interval: 120s
+      # nodeIP: "<node-internal-ip>"
+      # nodeName: "<node-name>"
+      # instance: "<node-name>"
+  env:
+    - name: GOMEMLIMIT
+      value: "80MiB"
+    - name: GOGC
+      value: "50"
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {cpu: 200m, memory: 128Mi}

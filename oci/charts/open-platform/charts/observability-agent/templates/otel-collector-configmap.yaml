@@ -1,0 +1,190 @@
+{{- if .Values.otelCollector.enabled }}
+{{- $oc := .Values.otelCollector -}}
+{{- $fullname := include "observability-agent.otelCollector.fullname" . -}}
+{{- $useFileStorage := and $oc.exporter.queue.enabled $oc.persistence.enabled -}}
+{{- $defaultInterval := default "60s" $oc.scrape.defaultInterval -}}
+{{- $scrapeNode := and $oc.scrape.nodeExporter.enabled (or .Values.nodeExporter.enabled (not (empty $oc.scrape.nodeExporter.target))) -}}
+{{- $scrapeProcess := and $oc.scrape.processExporter.enabled (or .Values.processExporter.enabled (not (empty $oc.scrape.processExporter.target))) -}}
+{{- $scrapeKsm := and $oc.scrape.kubeStateMetrics.enabled (or .Values.kubeStateMetrics.enabled (not (empty $oc.scrape.kubeStateMetrics.target))) -}}
+{{- $scrapeCadvisor := $oc.scrape.cadvisor.enabled -}}
+{{- $hasExtraJobs := not (empty $oc.scrape.extraJobs) -}}
+{{- $hasPrometheus := or $scrapeNode $scrapeProcess $scrapeKsm $scrapeCadvisor $hasExtraJobs -}}
+{{- $extensions := list "health_check" -}}
+{{- if $oc.exporter.basicAuth.enabled -}}
+  {{- $extensions = append $extensions "basicauth/obs_ingest" -}}
+{{- end -}}
+{{- if $useFileStorage -}}
+  {{- $extensions = append $extensions "file_storage/obs_ingest_queue" -}}
+{{- end -}}
+{{- $metricsReceivers := list "otlp" -}}
+{{- if $hasPrometheus -}}
+  {{- $metricsReceivers = append $metricsReceivers "prometheus" -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-config
+  labels:
+    {{- include "observability-agent.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- if $oc.configOverride }}
+    {{- $oc.configOverride | nindent 4 }}
+    {{- else }}
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:{{ $oc.service.healthPort }}
+      {{- if $oc.exporter.basicAuth.enabled }}
+      basicauth/obs_ingest:
+        client_auth:
+          username: "${env:OBS_INGEST_USERNAME}"
+          password: "${env:OBS_INGEST_PASSWORD}"
+      {{- end }}
+      {{- if $useFileStorage }}
+      file_storage/obs_ingest_queue:
+        directory: {{ $oc.persistence.mountPath }}
+        create_directory: true
+        fsync: {{ $oc.fileStorage.fsync }}
+        compaction:
+          on_start: {{ $oc.fileStorage.compaction.onStart }}
+          on_rebound: {{ $oc.fileStorage.compaction.onRebound }}
+          directory: {{ $oc.persistence.mountPath }}
+          rebound_needed_threshold_mib: {{ $oc.fileStorage.compaction.reboundNeededThresholdMib }}
+          rebound_trigger_threshold_mib: {{ $oc.fileStorage.compaction.reboundTriggerThresholdMib }}
+          max_transaction_size: {{ $oc.fileStorage.compaction.maxTransactionSize }}
+      {{- end }}
+
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:{{ $oc.service.grpcPort }}
+          http:
+            endpoint: 0.0.0.0:{{ $oc.service.httpPort }}
+      {{- if $hasPrometheus }}
+      prometheus:
+        config:
+          scrape_configs:
+            {{- if $scrapeNode }}
+            - job_name: node-exporter
+              scrape_interval: {{ default $defaultInterval $oc.scrape.nodeExporter.interval }}
+              static_configs:
+                - targets: [{{ default (printf "%s.%s.svc:%v" (include "observability-agent.fullname" .) .Release.Namespace .Values.service.nodeExporterPort) $oc.scrape.nodeExporter.target | quote }}]
+                  {{- if or $oc.scrape.nodeExporter.nodeName $oc.scrape.nodeExporter.instance }}
+                  labels:
+                    {{- with $oc.scrape.nodeExporter.nodeName }}
+                    nodename: {{ . | quote }}
+                    {{- end }}
+                    {{- with $oc.scrape.nodeExporter.instance }}
+                    instance: {{ . | quote }}
+                    {{- end }}
+                  {{- end }}
+            {{- end }}
+            {{- if $scrapeProcess }}
+            - job_name: process-exporter
+              scrape_interval: {{ default $defaultInterval $oc.scrape.processExporter.interval }}
+              static_configs:
+                - targets: [{{ default (printf "%s.%s.svc:%v" (include "process-exporter.fullname" .) .Release.Namespace .Values.processExporter.service.port) $oc.scrape.processExporter.target | quote }}]
+                  {{- with $oc.scrape.processExporter.instance }}
+                  labels:
+                    instance: {{ . | quote }}
+                  {{- end }}
+            {{- end }}
+            {{- if $scrapeKsm }}
+            - job_name: kube-state-metrics
+              scrape_interval: {{ default $defaultInterval $oc.scrape.kubeStateMetrics.interval }}
+              static_configs:
+                - targets: [{{ default (printf "%s-state.%s.svc:%v" (include "observability-agent.fullname" .) .Release.Namespace .Values.kubeStateMetrics.port) $oc.scrape.kubeStateMetrics.target | quote }}]
+            {{- end }}
+            {{- if $scrapeCadvisor }}
+            {{- $cadvisorHost := default $oc.scrape.cadvisor.nodeHost $oc.scrape.cadvisor.nodeIP }}
+            - job_name: kubelet-cadvisor
+              scrape_interval: {{ default "120s" $oc.scrape.cadvisor.interval }}
+              scheme: https
+              metrics_path: /metrics/cadvisor
+              bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              tls_config:
+                ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+              static_configs:
+                - targets: [{{ printf "%s:%v" $cadvisorHost $oc.scrape.cadvisor.port | quote }}]
+                  {{- if or $oc.scrape.cadvisor.nodeName $oc.scrape.cadvisor.instance }}
+                  labels:
+                    {{- with $oc.scrape.cadvisor.nodeName }}
+                    node: {{ . | quote }}
+                    {{- end }}
+                    {{- with $oc.scrape.cadvisor.instance }}
+                    instance: {{ . | quote }}
+                    {{- end }}
+                  {{- end }}
+            {{- end }}
+            {{- with $oc.scrape.extraJobs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      {{- end }}
+
+    processors:
+      memory_limiter:
+        check_interval: {{ $oc.memoryLimiter.checkInterval }}
+        limit_mib: {{ $oc.memoryLimiter.limitMib }}
+        spike_limit_mib: {{ $oc.memoryLimiter.spikeLimitMib }}
+      resource/cluster:
+        attributes:
+          - key: deployment.environment
+            value: {{ $oc.resource.environment | quote }}
+            action: upsert
+          {{- with $oc.resource.clusterName }}
+          - key: k8s.cluster.name
+            value: {{ . | quote }}
+            action: upsert
+          {{- end }}
+          {{- with $oc.resource.extraAttributes }}
+          {{- toYaml . | nindent 10 }}
+          {{- end }}
+      batch:
+        send_batch_size: {{ $oc.batch.sendBatchSize }}
+        timeout: {{ $oc.batch.timeout }}
+
+    exporters:
+      otlphttp/obs_ingest:
+        endpoint: "${env:OTEL_EXPORTER_OTLP_ENDPOINT}"
+        encoding: {{ $oc.exporter.encoding }}
+        compression: {{ $oc.exporter.compression }}
+        timeout: {{ $oc.exporter.timeout }}
+        {{- if $oc.exporter.basicAuth.enabled }}
+        auth:
+          authenticator: basicauth/obs_ingest
+        {{- end }}
+        sending_queue:
+          enabled: {{ $oc.exporter.queue.enabled }}
+          num_consumers: {{ $oc.exporter.queue.numConsumers }}
+          queue_size: {{ $oc.exporter.queue.queueSize }}
+          {{- if $useFileStorage }}
+          storage: file_storage/obs_ingest_queue
+          {{- end }}
+        retry_on_failure:
+          enabled: {{ $oc.exporter.retry.enabled }}
+          initial_interval: {{ $oc.exporter.retry.initialInterval }}
+          max_interval: {{ $oc.exporter.retry.maxInterval }}
+          max_elapsed_time: {{ $oc.exporter.retry.maxElapsedTime }}
+
+    service:
+      telemetry:
+        logs:
+          level: {{ $oc.telemetry.logLevel | quote }}
+      extensions:
+        {{- toYaml $extensions | nindent 8 }}
+      pipelines:
+        metrics:
+          receivers: {{ $metricsReceivers | toJson }}
+          processors: [memory_limiter, resource/cluster, batch]
+          exporters: [otlphttp/obs_ingest]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, resource/cluster, batch]
+          exporters: [otlphttp/obs_ingest]
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, resource/cluster, batch]
+          exporters: [otlphttp/obs_ingest]
+    {{- end }}
+{{- end }}

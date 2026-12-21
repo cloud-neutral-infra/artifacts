@@ -1,0 +1,212 @@
+{{- if .Values.otelCollector.enabled }}
+{{- $oc := .Values.otelCollector -}}
+{{- $fullname := include "observability-agent.otelCollector.fullname" . -}}
+{{- $serviceName := default $fullname $oc.service.name -}}
+{{- $saName := include "observability-agent.otelCollector.serviceAccountName" . -}}
+{{- $pvcName := include "observability-agent.otelCollector.pvcName" . -}}
+{{- $configDir := dir $oc.configPath -}}
+{{- $imageRef := printf "%s:%s" $oc.image.repository $oc.image.tag -}}
+{{- if $oc.image.digest -}}
+  {{- $imageRef = printf "%s@%s" $imageRef $oc.image.digest -}}
+{{- end -}}
+{{- if $oc.rbac.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $saName }}
+  labels:
+    {{- include "observability-agent.labels" . | nindent 4 }}
+---
+{{- end }}
+{{- if and $oc.rbac.create $oc.rbac.cadvisorNodesMetrics }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fullname }}-{{ .Release.Namespace }}
+  labels:
+    {{- include "observability-agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes/metrics"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fullname }}-{{ .Release.Namespace }}
+  labels:
+    {{- include "observability-agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fullname }}-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $saName }}
+    namespace: {{ .Release.Namespace }}
+---
+{{- end }}
+{{- if and $oc.persistence.enabled (empty $oc.persistence.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $pvcName }}
+  labels:
+    {{- include "observability-agent.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml $oc.persistence.accessModes | nindent 4 }}
+  {{- with $oc.persistence.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $oc.persistence.size }}
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "observability-agent.labels" . | nindent 4 }}
+    app.kubernetes.io/part-of: observability-agent
+spec:
+  {{- if not $.Values.hpa.enabled }}
+  replicas: 1
+  {{- end }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "observability-agent.otelCollector.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "observability-agent.otelCollector.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/part-of: observability-agent
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/otel-collector-configmap.yaml") . | sha256sum }}
+    spec:
+      {{- if $oc.rbac.create }}
+      serviceAccountName: {{ $saName }}
+      {{- else if $oc.rbac.serviceAccountName }}
+      serviceAccountName: {{ $oc.rbac.serviceAccountName }}
+      {{- end }}
+      automountServiceAccountToken: {{ $oc.rbac.cadvisorNodesMetrics }}
+      hostPID: false
+      hostIPC: false
+      hostNetwork: false
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      tolerations:
+        {{- toYaml .Values.tolerations | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $oc.podSecurityContext | nindent 8 }}
+      containers:
+        - name: otel-collector
+          image: {{ $imageRef | quote }}
+          imagePullPolicy: {{ $oc.image.pullPolicy }}
+          args:
+            - --config={{ $oc.configPath }}
+          env:
+            {{- with $oc.exporter.endpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $oc.exporter.protocol }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if and $oc.exporter.basicAuth.enabled $oc.exporter.basicAuth.existingSecret }}
+            - name: OBS_INGEST_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $oc.exporter.basicAuth.existingSecret | quote }}
+                  key: {{ $oc.exporter.basicAuth.usernameKey | quote }}
+            - name: OBS_INGEST_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $oc.exporter.basicAuth.existingSecret | quote }}
+                  key: {{ $oc.exporter.basicAuth.passwordKey | quote }}
+            {{- end }}
+            {{- with $oc.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with $oc.secretEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $oc.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: otlp-grpc
+              containerPort: {{ $oc.service.grpcPort }}
+              protocol: TCP
+            - name: otlp-http
+              containerPort: {{ $oc.service.httpPort }}
+              protocol: TCP
+            - name: health
+              containerPort: {{ $oc.service.healthPort }}
+              protocol: TCP
+          readinessProbe:
+            httpGet: {path: /, port: health}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /, port: health}
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml $oc.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: {{ $configDir | quote }}
+              readOnly: true
+            - name: queue
+              mountPath: {{ $oc.persistence.mountPath | quote }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fullname }}-config
+        - name: queue
+          {{- if $oc.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $pvcName }}
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ $oc.persistence.emptyDirSizeLimit }}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $serviceName }}
+  labels:
+    {{- include "observability-agent.labels" . | nindent 4 }}
+spec:
+  type: {{ $oc.service.type }}
+  selector:
+    {{- include "observability-agent.otelCollector.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: otlp-grpc
+      port: {{ $oc.service.grpcPort }}
+      targetPort: otlp-grpc
+      protocol: TCP
+    - name: otlp-http
+      port: {{ $oc.service.httpPort }}
+      targetPort: otlp-http
+      protocol: TCP
+{{- end }}

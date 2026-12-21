@@ -1,6 +1,6 @@
 apiVersion: v2
 name: observability-agent
-description: Reusable Kubernetes telemetry agent (Node Exporter, kube-state-metrics, process exporter, Blackbox Exporter, vmagent and optional Vector)
+description: Reusable Kubernetes telemetry agent (Node Exporter, kube-state-metrics, co-locatable process exporter, optional Blackbox Exporter, vmagent, Vector, and isolated OTel Collector Lite)
 type: application
-version: 1.2.2
+version: 1.3.0
 appVersion: "0.41.1"
