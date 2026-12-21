@@ -1,4 +1,6 @@
-{{- if or .Values.nodeExporter.enabled (and .Values.vector.enabled (eq .Values.vector.mode "console")) }}
+{{- $coLocated := eq (include "observability-agent.processCoLocated" .) "true" -}}
+{{- $hasConsoleVector := and .Values.vector.enabled (eq .Values.vector.mode "console") -}}
+{{- if or .Values.nodeExporter.enabled $hasConsoleVector }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -15,6 +17,9 @@ spec:
         {{- include "observability-agent.selectorLabels" . | nindent 8 }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if $coLocated }}
+        checksum/process-config: {{ toYaml .Values.processExporter.processNames | sha256sum }}
+        {{- end }}
     spec:
       automountServiceAccountToken: false
       hostPID: false
@@ -42,11 +47,20 @@ spec:
             - --path.sysfs=/host/sys
             - --path.rootfs=/host/root
             {{- end }}
+            {{- if and .Values.nodeExporter.collectors .Values.nodeExporter.collectors.disableDefaults }}
+            - --collector.disable-defaults
+            {{- range .Values.nodeExporter.collectors.enabled }}
+            - --collector.{{ . }}
+            {{- end }}
+            {{- end }}
           env:
             - name: HOST_IP
               valueFrom:
                 fieldRef:
                   fieldPath: status.hostIP
+            {{- with .Values.nodeExporter.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -61,7 +75,7 @@ spec:
           readinessProbe:
             httpGet: {path: /metrics, port: metrics}
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
+            {{- toYaml (ternary .Values.nodeExporter.resources .Values.resources (not (empty .Values.nodeExporter.resources))) | nindent 12 }}
           {{- if .Values.nodeExporter.hostMetrics }}
           volumeMounts:
             - {name: proc, mountPath: /host/proc, readOnly: true}
@@ -69,7 +83,42 @@ spec:
             - {name: root, mountPath: /host/root, readOnly: true, mountPropagation: HostToContainer}
           {{- end }}
         {{- end }}
-        {{- if and .Values.vector.enabled (eq .Values.vector.mode "console") }}
+        {{- if $coLocated }}
+        - name: process-exporter
+          image: "{{ .Values.processExporter.image.repository }}:{{ .Values.processExporter.image.tag }}@{{ .Values.processExporter.image.digest }}"
+          imagePullPolicy: {{ .Values.processExporter.image.pullPolicy }}
+          args:
+            - --procfs=/host/proc
+            - --config.path=/etc/process-exporter/config.yaml
+            - --web.listen-address=:{{ .Values.processExporter.service.port }}
+            - --children={{ .Values.processExporter.children }}
+            - --threads={{ .Values.processExporter.threads }}
+            - --recheck={{ .Values.processExporter.recheck }}
+            - --gather-smaps={{ .Values.processExporter.gatherSmaps }}
+          {{- with .Values.processExporter.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          ports:
+            - name: process-metrics
+              containerPort: {{ .Values.processExporter.service.port }}
+          startupProbe:
+            {{- include "observability-agent.processProbe" (merge (dict "port" "process-metrics") .Values.processExporter.probes.startup) | nindent 12 }}
+          readinessProbe:
+            {{- include "observability-agent.processProbe" (merge (dict "port" "process-metrics") .Values.processExporter.probes.readiness) | nindent 12 }}
+          livenessProbe:
+            {{- include "observability-agent.processProbe" (merge (dict "port" "process-metrics") .Values.processExporter.probes.liveness) | nindent 12 }}
+          resources:
+            {{- toYaml .Values.processExporter.resources | nindent 12 }}
+          volumeMounts:
+            - {name: proc, mountPath: /host/proc, readOnly: true}
+            - {name: process-config, mountPath: /etc/process-exporter, readOnly: true}
+        {{- end }}
+        {{- if $hasConsoleVector }}
         - name: vector
           image: "{{ .Values.vector.image.repository }}:{{ .Values.vector.image.tag }}"
           imagePullPolicy: {{ .Values.vector.image.pullPolicy }}
@@ -88,17 +137,24 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if or .Values.nodeExporter.hostMetrics (and .Values.vector.enabled (eq .Values.vector.mode "console")) }}
+      {{- if or .Values.nodeExporter.hostMetrics $coLocated $hasConsoleVector }}
       volumes:
-        {{- if .Values.nodeExporter.hostMetrics }}
+        {{- if or .Values.nodeExporter.hostMetrics $coLocated }}
         - name: proc
-          hostPath: {path: /proc, type: Directory}
+          hostPath: {path: {{ ternary .Values.processExporter.hostProcPath "/proc" (and $coLocated (not .Values.nodeExporter.hostMetrics)) | quote }}, type: Directory}
+        {{- end }}
+        {{- if .Values.nodeExporter.hostMetrics }}
         - name: sys
           hostPath: {path: /sys, type: Directory}
         - name: root
           hostPath: {path: /, type: Directory}
         {{- end }}
-        {{- if and .Values.vector.enabled (eq .Values.vector.mode "console") }}
+        {{- if $coLocated }}
+        - name: process-config
+          configMap:
+            name: {{ include "process-exporter.fullname" . }}
+        {{- end }}
+        {{- if $hasConsoleVector }}
         - name: config
           configMap:
             name: {{ include "observability-agent.fullname" . }}-vector-config

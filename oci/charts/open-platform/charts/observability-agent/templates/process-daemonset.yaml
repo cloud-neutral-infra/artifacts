@@ -1,4 +1,4 @@
-{{- if .Values.processExporter.enabled }}
+{{- if and .Values.processExporter.enabled (not (eq (include "observability-agent.processCoLocated" .) "true")) }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -39,9 +39,14 @@ spec:
             - --procfs=/host/proc
             - --config.path=/etc/process-exporter/config.yaml
             - --web.listen-address=:{{ .Values.processExporter.service.port }}
-            - --children=false
-            - --threads=false
-            - --gather-smaps=false
+            - --children={{ .Values.processExporter.children }}
+            - --threads={{ .Values.processExporter.threads }}
+            - --recheck={{ .Values.processExporter.recheck }}
+            - --gather-smaps={{ .Values.processExporter.gatherSmaps }}
+          {{- with .Values.processExporter.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

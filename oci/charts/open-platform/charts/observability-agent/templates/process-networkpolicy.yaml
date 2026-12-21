@@ -1,5 +1,5 @@
-{{- if .Values.processExporter.enabled }}
-{{- if .Values.processExporter.networkPolicy.enabled }}
+{{- $coLocated := eq (include "observability-agent.processCoLocated" .) "true" -}}
+{{- if and .Values.processExporter.enabled .Values.processExporter.networkPolicy.enabled (not (and $coLocated .Values.nodeExporter.hostNetwork)) }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -7,16 +7,22 @@ metadata:
 spec:
   podSelector:
     matchLabels:
+      {{- if $coLocated }}
+      {{- include "observability-agent.selectorLabels" . | nindent 6 }}
+      {{- else }}
       {{- include "process-exporter.selectorLabels" . | nindent 6 }}
+      {{- end }}
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - podSelector:
             {{- toYaml .Values.processExporter.networkPolicy.podSelector | nindent 12 }}
       ports:
+        {{- if $coLocated }}
+        - protocol: TCP
+          port: {{ .Values.nodeExporter.port }}
+        {{- end }}
         - protocol: TCP
           port: {{ .Values.processExporter.service.port }}
   egress: []
-{{- end }}
-
 {{- end }}

@@ -1,4 +1,5 @@
 {{- if .Values.processExporter.enabled }}
+{{- $coLocated := eq (include "observability-agent.processCoLocated" .) "true" -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -10,8 +11,12 @@ spec:
   ports:
     - name: metrics
       port: {{ .Values.processExporter.service.port }}
-      targetPort: metrics
+      targetPort: {{ ternary "process-metrics" "metrics" $coLocated }}
   selector:
+    {{- if $coLocated }}
+    {{- include "observability-agent.selectorLabels" . | nindent 4 }}
+    {{- else }}
     {{- include "process-exporter.selectorLabels" . | nindent 4 }}
+    {{- end }}
 
 {{- end }}

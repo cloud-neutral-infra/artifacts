@@ -128,3 +128,30 @@
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{- if .Values.otelCollector.enabled }}
+{{- $oc := .Values.otelCollector -}}
+{{- if and (not (empty $oc.image.digest)) (not (regexMatch "^sha256:[a-f0-9]{64}$" $oc.image.digest)) }}
+{{- fail "otelCollector.image.digest must pin a verified sha256 image digest when specified" }}
+{{- end }}
+{{- if or (not $oc.podSecurityContext.runAsNonRoot) (eq (int $oc.podSecurityContext.runAsUser) 0) }}
+{{- fail "otelCollector must run as a non-root user" }}
+{{- end }}
+{{- if empty $oc.configOverride }}
+{{- if or (empty $oc.exporter.endpoint) (not (hasPrefix "https://" $oc.exporter.endpoint)) }}
+{{- fail "otelCollector.exporter.endpoint must be an explicit HTTPS URL" }}
+{{- end }}
+{{- if not (empty (urlParse $oc.exporter.endpoint).userinfo) }}
+{{- fail "otelCollector.exporter.endpoint must not contain embedded credentials" }}
+{{- end }}
+{{- if and $oc.exporter.basicAuth.enabled (empty $oc.exporter.basicAuth.existingSecret) }}
+{{- fail "otelCollector.exporter.basicAuth.existingSecret is required when basicAuth is enabled" }}
+{{- end }}
+{{- if or (le (int $oc.memoryLimiter.limitMib) 0) (le (int $oc.memoryLimiter.spikeLimitMib) 0) (le (int $oc.memoryLimiter.limitMib) (int $oc.memoryLimiter.spikeLimitMib)) }}
+{{- fail "otelCollector.memoryLimiter limitMib must be positive and strictly greater than spikeLimitMib" }}
+{{- end }}
+{{- if and $oc.scrape.cadvisor.enabled (empty (default $oc.scrape.cadvisor.nodeHost $oc.scrape.cadvisor.nodeIP)) }}
+{{- fail "otelCollector.scrape.cadvisor requires explicit nodeIP or nodeHost (no hardcoded IP)" }}
+{{- end }}
+{{- end }}
+{{- end }}
