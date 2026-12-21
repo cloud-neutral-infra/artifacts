@@ -1,0 +1,279 @@
+name: build image otelcol-lite
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'oci/otelcol-lite/**'
+      - '.github/workflows/build-otelcol-lite.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'oci/otelcol-lite/**'
+      - '.github/workflows/build-otelcol-lite.yml'
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner to execute on
+        required: true
+        default: ubuntu-latest
+        type: choice
+        options:
+          - ubuntu-latest
+          - self-runner
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build-otelcol-lite-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/otelcol-lite
+  DOCKERFILE_CONTEXT: oci/otelcol-lite
+  EXPECTED_OTELCOL_VERSION: "0.114.0"
+
+jobs:
+  build:
+    name: Build and verify otelcol-lite
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Resolve version and tags
+        id: meta
+        run: |
+          set -euo pipefail
+          dist_version="$(python3 -c '
+          import re, pathlib
+          text = pathlib.Path("oci/otelcol-lite/builder-config.yaml").read_text(encoding="utf-8")
+          in_dist = False
+          version = None
+          for raw in text.splitlines():
+              line = raw.split("#", 1)[0].rstrip()
+              if not line.strip():
+                  continue
+              if not raw.startswith((" ", "\t")):
+                  in_dist = line.strip() == "dist:"
+                  continue
+              if in_dist:
+                  assert not re.match(r"^\s+otelcol_version\s*:", line), "dist.otelcol_version is deprecated and fails OCB v0.114.0"
+                  m = re.match(r"^\s+version\s*:\s*[\"'\'']?([^\"'\''\s]+)[\"'\'']?\s*$", line)
+                  if m:
+                      version = m.group(1)
+          assert version, "dist.version not found in oci/otelcol-lite/builder-config.yaml"
+          print(version)
+          ')"
+          if [[ "${dist_version}" != "${EXPECTED_OTELCOL_VERSION}" ]]; then
+            echo "builder-config.yaml dist.version (${dist_version}) does not match EXPECTED_OTELCOL_VERSION (${EXPECTED_OTELCOL_VERSION})" >&2
+            exit 1
+          fi
+          short_sha="$(git rev-parse --short HEAD)"
+          full_sha="$(git rev-parse HEAD)"
+          echo "version=${dist_version}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
+          echo "full_sha=${full_sha}" >> "$GITHUB_OUTPUT"
+          echo "ocb_version=v${dist_version}" >> "$GITHUB_OUTPUT"
+          cat <<EOF >> "$GITHUB_OUTPUT"
+          tags<<TAGS
+          ${IMAGE_NAME}:${dist_version}
+          ${IMAGE_NAME}:${dist_version}-sha-${short_sha}
+          ${IMAGE_NAME}:sha-${full_sha}
+          TAGS
+          EOF
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+
+      - name: Build single-arch image for runtime verification
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.DOCKERFILE_CONTEXT }}
+          file: ${{ env.DOCKERFILE_CONTEXT }}/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          build-args: |
+            OCB_VERSION=${{ steps.meta.outputs.ocb_version }}
+          tags: ${{ env.IMAGE_NAME }}:verify
+          cache-from: type=gha,scope=otelcol-lite-amd64
+          cache-to: type=gha,scope=otelcol-lite-amd64,mode=max
+
+      - name: Verify compiled components, non-root user, and smoke config
+        run: |
+          set -euo pipefail
+          IMAGE="${IMAGE_NAME}:verify"
+
+          echo "=== Version ==="
+          docker run --rm "${IMAGE}" --version
+
+          echo "=== Image User & Size ==="
+          image_user="$(docker image inspect --format '{{.Config.User}}' "${IMAGE}")"
+          image_size="$(docker image inspect --format '{{.Size}}' "${IMAGE}")"
+          echo "User: ${image_user}"
+          echo "Size (bytes): ${image_size}"
+          if [[ "${image_user}" != "10001:10001" ]]; then
+            echo "Expected runtime user 10001:10001, got ${image_user}" >&2
+            exit 1
+          fi
+
+          echo "=== Required Components ==="
+          components="$(docker run --rm "${IMAGE}" components)"
+          echo "${components}"
+          for required in \
+            "go.opentelemetry.io/collector/receiver/otlpreceiver" \
+            "github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver" \
+            "go.opentelemetry.io/collector/processor/memorylimiterprocessor" \
+            "go.opentelemetry.io/collector/processor/batchprocessor" \
+            "github.com/open-telemetry/opentelemetry-collector-contrib/processor/resourceprocessor" \
+            "go.opentelemetry.io/collector/exporter/otlphttpexporter" \
+            "github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage" \
+            "github.com/open-telemetry/opentelemetry-collector-contrib/extension/healthcheckextension" \
+            "github.com/open-telemetry/opentelemetry-collector-contrib/extension/basicauthextension"; do
+            if ! grep -Fq "${required}" <<< "${components}"; then
+              echo "Missing expected component module '${required}'" >&2
+              exit 1
+            fi
+          done
+
+          echo "=== Config Validation Smoke Test ==="
+          smoke_cfg="$(mktemp)"
+          trap 'rm -f "${smoke_cfg}"' EXIT
+          cat <<'CFG' > "${smoke_cfg}"
+          extensions:
+            health_check:
+              endpoint: 0.0.0.0:13133
+            basicauth/obs_ingest:
+              client_auth:
+                username: ${env:OBS_INGEST_USERNAME}
+                password: ${env:OBS_INGEST_PASSWORD}
+            file_storage/obs_ingest_queue:
+              directory: /var/lib/otelcol/queue
+              create_directory: true
+              fsync: false
+              compaction:
+                on_start: true
+                on_rebound: true
+          receivers:
+            otlp:
+              protocols:
+                grpc:
+                  endpoint: 0.0.0.0:4317
+                http:
+                  endpoint: 0.0.0.0:4318
+            prometheus:
+              config:
+                scrape_configs:
+                  - job_name: self
+                    scrape_interval: 60s
+                    static_configs:
+                      - targets: ["127.0.0.1:9100"]
+          processors:
+            memory_limiter:
+              check_interval: 1s
+              limit_mib: 88
+              spike_limit_mib: 24
+            resource/cluster:
+              attributes:
+                - key: deployment.environment
+                  value: smoke
+                  action: upsert
+            batch:
+              send_batch_size: 512
+              timeout: 15s
+          exporters:
+            otlphttp/obs_ingest:
+              endpoint: ${env:OTEL_EXPORTER_OTLP_ENDPOINT}
+              encoding: proto
+              compression: gzip
+              auth:
+                authenticator: basicauth/obs_ingest
+              sending_queue:
+                enabled: true
+                num_consumers: 2
+                queue_size: 256
+                storage: file_storage/obs_ingest_queue
+              retry_on_failure:
+                enabled: true
+          service:
+            extensions: [health_check, basicauth/obs_ingest, file_storage/obs_ingest_queue]
+            pipelines:
+              metrics:
+                receivers: [otlp, prometheus]
+                processors: [memory_limiter, resource/cluster, batch]
+                exporters: [otlphttp/obs_ingest]
+              logs:
+                receivers: [otlp]
+                processors: [memory_limiter, resource/cluster, batch]
+                exporters: [otlphttp/obs_ingest]
+              traces:
+                receivers: [otlp]
+                processors: [memory_limiter, resource/cluster, batch]
+                exporters: [otlphttp/obs_ingest]
+          CFG
+          chmod 0644 "${smoke_cfg}"
+          docker run --rm \
+            -e OBS_INGEST_USERNAME=smoke \
+            -e OBS_INGEST_PASSWORD=smoke \
+            -e OTEL_EXPORTER_OTLP_ENDPOINT=https://example.invalid/ingest/otlp \
+            -v "${smoke_cfg}:/etc/otelcol/config.yaml:ro" \
+            "${IMAGE}" validate --config=/etc/otelcol/config.yaml
+
+          {
+            echo "### otelcol-lite Verification (${{ steps.meta.outputs.version }})"
+            echo "- Runtime user: \`${image_user}\`"
+            echo "- Single-arch image size (linux/amd64): \`${image_size}\` bytes"
+            echo "- Component & smoke config validation: passed"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch image
+        id: build_push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.DOCKERFILE_CONTEXT }}
+          file: ${{ env.DOCKERFILE_CONTEXT }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            OCB_VERSION=${{ steps.meta.outputs.ocb_version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: |
+            org.opencontainers.image.title=otelcol-lite
+            org.opencontainers.image.description=Minimal OpenTelemetry Collector built with OCB for 2C4G edge nodes
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.meta.outputs.full_sha }}
+          cache-from: type=gha,scope=otelcol-lite-multiarch
+          cache-to: type=gha,scope=otelcol-lite-multiarch,mode=max
+
+      - name: Record published digest
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          {
+            echo "### Published Image"
+            echo "- Primary tag: \`${IMAGE_NAME}:${{ steps.meta.outputs.version }}\`"
+            echo "- Digest: \`${{ steps.build_push.outputs.digest }}\`"
+            echo "- Pinned ref: \`${IMAGE_NAME}:${{ steps.meta.outputs.version }}@${{ steps.build_push.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
