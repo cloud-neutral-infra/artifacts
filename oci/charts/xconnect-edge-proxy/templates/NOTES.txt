@@ -34,6 +34,6 @@
 5. Periodic Synchronization & Drift Convergence:
    - CronJob Sync:   {{ if .Values.syncTimer.enabled }}Enabled ({{ .Values.syncTimer.schedule }}){{ else }}Disabled{{ end }}
    - Systemd Timer:  Can be paired with ansible-pull.timer on edge hosts:
-     curl -fsSL https://raw.githubusercontent.com/ai-workspace-xstream/xconnect-edge-agent/main/scripts/setup-proxy.sh | \
+     curl -fsSL https://raw.githubusercontent.com/shipyard-products/xconnect-edge-agent/main/scripts/setup-proxy.sh | \
        AGENT_PROXY_ENGINE={{ .Values.ingress.provider }} bash -s -- --node {{ .Values.global.nodeDomain }}
 ========================================================================
