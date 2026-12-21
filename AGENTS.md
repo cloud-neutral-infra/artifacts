@@ -1,6 +1,6 @@
 # artifacts Agent Constraints
 
-Follow the [execution ownership standard](https://github.com/ai-workspace-lab/xworkspace-core-skills/blob/main/skills/engineering-standards/execution-ownership-migration/SKILL.md) and the repository's project-development standard for branches, releases, and PRs.
+Follow the [execution ownership standard](https://github.com/shipyard-products/xworkspace-core-skills/blob/main/skills/engineering-standards/execution-ownership-migration/SKILL.md) and the repository's project-development standard for branches, releases, and PRs.
 
 ## Ownership
 
@@ -29,4 +29,4 @@ Follow the [execution ownership standard](https://github.com/ai-workspace-lab/xw
 - Cross-repository candidate publication may expose a reusable Action that creates an immutable candidate tag, associates the exact component-owner build run, and verifies the declared artifact. The component matrix and environment policy remain GitOps declarations; the caller retains approval, DAG, and final gate responsibility.
 - For migrated code, complete owner implementation, caller cutover and verification before deleting the old entrypoint. Do not add generation-specific compatibility adapters or silent fallback paths.
 
-Detailed contract: [declaration-and-handoff](https://github.com/ai-workspace-lab/xworkspace-core-skills/blob/main/skills/engineering-standards/execution-ownership-migration/references/declaration-and-handoff.md)。
+Detailed contract: [declaration-and-handoff](https://github.com/shipyard-products/xworkspace-core-skills/blob/main/skills/engineering-standards/execution-ownership-migration/references/declaration-and-handoff.md)。

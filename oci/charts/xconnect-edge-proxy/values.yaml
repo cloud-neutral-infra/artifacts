@@ -48,7 +48,7 @@ ipc:
 engines:
   fluxgate:
     image:
-      repository: ghcr.io/ai-workspace-xstream/fluxgate
+      repository: ghcr.io/cloud-neutral-infra/fluxgate
       tag: "0.1.0"
       pullPolicy: IfNotPresent
     metricsPort: 9102
@@ -95,7 +95,7 @@ engines:
 agent:
   enabled: true
   image:
-    repository: ghcr.io/ai-workspace-xstream/xconnect-edge-agent
+    repository: ghcr.io/shipyard-products/xconnect-edge-agent
     tag: "latest"
     pullPolicy: IfNotPresent
   syncInterval: "60s"

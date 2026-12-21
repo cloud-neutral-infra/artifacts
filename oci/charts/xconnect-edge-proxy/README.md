@@ -143,6 +143,6 @@ WantedBy=timers.target
 
 Combined with `setup-proxy.sh`:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ai-workspace-xstream/xconnect-edge-agent/main/scripts/setup-proxy.sh | \
+curl -fsSL https://raw.githubusercontent.com/shipyard-products/xconnect-edge-agent/main/scripts/setup-proxy.sh | \
   AGENT_PROXY_ENGINE=fluxgate bash -s -- --node "jp-xconnect-01.svc.plus" --with-observability
 ```
