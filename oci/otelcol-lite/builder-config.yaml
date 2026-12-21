@@ -1,0 +1,50 @@
+# OpenTelemetry Collector Lite (OCB manifest) for 2C4G edge nodes.
+#
+# Replaces the full otel/opentelemetry-collector-contrib:0.114.0 image with only
+# the receivers, processors, exporters, extensions, and confmap providers needed
+# by the prod-k3s-v6-ulhost / observability-agent pipeline.
+#
+# All module paths and versions are verified against the upstream v0.114.0
+# release manifest:
+#   https://github.com/open-telemetry/opentelemetry-collector-releases/blob/v0.114.0/distributions/otelcol-contrib/manifest.yaml
+#
+# NOTE: Do NOT set `dist.otelcol_version` here. It was deprecated in OCB v0.113.0
+# and causes OCB v0.114.0 to fail during config validation. Module versions are
+# pinned explicitly on each `gomod` entry below.
+
+dist:
+  module: github.com/ai-workspace-infra/otelcol-lite
+  name: otelcol-lite
+  description: Minimal OpenTelemetry Collector distribution for 2C4G edge nodes
+  version: 0.114.0
+  output_path: ./dist
+
+receivers:
+  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.114.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/prometheusreceiver v0.114.0
+  # Optional: uncomment only for environments that do NOT need Prometheus
+  # `probe_*` metrics (specifically `probe_ssl_earliest_cert_expiry`, which
+  # httpcheckreceiver does not emit natively with blackbox_exporter's schema).
+  # - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/httpcheckreceiver v0.114.0
+
+processors:
+  - gomod: go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.114.0
+  - gomod: go.opentelemetry.io/collector/processor/batchprocessor v0.114.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/resourceprocessor v0.114.0
+
+exporters:
+  - gomod: go.opentelemetry.io/collector/exporter/otlphttpexporter v0.114.0
+
+extensions:
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage v0.114.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/healthcheckextension v0.114.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/basicauthextension v0.114.0
+
+# Core confmap providers follow v1.x versioning; v1.20.0 pairs with collector
+# v0.114.0 in the upstream otelcol-contrib v0.114.0 manifest.
+# httpprovider and httpsprovider are intentionally omitted because configs are
+# loaded strictly from local ConfigMap mounts and environment variables.
+providers:
+  - gomod: go.opentelemetry.io/collector/confmap/provider/envprovider v1.20.0
+  - gomod: go.opentelemetry.io/collector/confmap/provider/fileprovider v1.20.0
+  - gomod: go.opentelemetry.io/collector/confmap/provider/yamlprovider v1.20.0
