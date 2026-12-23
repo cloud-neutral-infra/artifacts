@@ -69,12 +69,16 @@ class Releases(unittest.TestCase):
                     'username': 'postgres_exporter',
                     'existingSecret': 'postgresql-metrics',
                     'secretKey': 'password',
+                    'args': ['--no-collector.wal'],
                 },
             },
         }
         docs = self.render(values)
         exporter = next(doc for doc in docs if doc and doc['kind'] == 'Deployment' and doc['metadata']['name'] == 'release-postgresql-exporter')
-        env = {item['name']: item for item in exporter['spec']['template']['spec']['containers'][0]['env']}
+        container = exporter['spec']['template']['spec']['containers'][0]
+        self.assertIn('postgres-exporter:v0.19.1@sha256:e96064f876226d94bb6ce48a4c4b3dd76edba91168ec1ab024e5c4b959310b0f', container['image'])
+        self.assertEqual(container['args'], ['--no-collector.wal'])
+        env = {item['name']: item for item in container['env']}
         self.assertEqual(env['DATA_SOURCE_USER']['value'], 'postgres_exporter')
         self.assertEqual(env['DATA_SOURCE_PASS']['valueFrom']['secretKeyRef']['name'], 'postgresql-metrics')
         self.assertEqual(env['DATA_SOURCE_PASS']['valueFrom']['secretKeyRef']['key'], 'password')
