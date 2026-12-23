@@ -65,6 +65,12 @@ spec:
           securityContext:
             {{- toYaml .Values.metrics.securityContext | nindent 12 }}
           image: {{ include "websaas.image" .Values.metrics.image | quote }}
+          {{- with .Values.metrics.args }}
+          args:
+            {{- range $arg := . }}
+            - {{ $arg | quote }}
+            {{- end }}
+          {{- end }}
           ports:
             - name: metrics
               containerPort: {{ .Values.metrics.port | default 9187 }}

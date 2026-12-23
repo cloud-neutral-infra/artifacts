@@ -200,6 +200,12 @@
           "type": "string",
           "pattern": "^([^ @]+@sha256:[a-f0-9]{64})?$"
         },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "port": {
           "type": "integer"
         },
