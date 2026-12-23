@@ -159,7 +159,7 @@ class ObservabilityAgentChartTest(unittest.TestCase):
         self.assertEqual(pod["securityContext"]["fsGroup"], 10001)
 
         c = pod["containers"][0]
-        self.assertTrue(c["image"].startswith("ghcr.io/cloud-neutral-infra/otelcol-lite:0.114.0"))
+        self.assertTrue(c["image"].startswith("ghcr.io/shipyard-platform/otelcol-lite:0.114.0"))
         self.assertFalse(c["securityContext"]["allowPrivilegeEscalation"])
         self.assertTrue(c["securityContext"]["readOnlyRootFilesystem"])
         self.assertEqual(c["securityContext"]["capabilities"]["drop"], ["ALL"])

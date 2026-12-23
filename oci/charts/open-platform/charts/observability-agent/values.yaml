@@ -242,7 +242,7 @@ otelCollector:
   nameOverride: ""
   fullnameOverride: ""
   image:
-    repository: ghcr.io/cloud-neutral-infra/otelcol-lite
+    repository: ghcr.io/shipyard-platform/otelcol-lite
     tag: "0.114.0"
     # Pin sha256:... in GitOps values once the image is published to GHCR.
     # Rollback: override repository to otel/opentelemetry-collector-contrib and tag/digest to 0.114.0.
