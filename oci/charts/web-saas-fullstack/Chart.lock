@@ -19,7 +19,7 @@ dependencies:
   version: 0.1.4
 - name: web-saas-postgresql
   repository: file://subcharts/postgresql
-  version: 0.1.10
+  version: 0.1.11
 - name: web-saas-caddy
   repository: file://subcharts/caddy
   version: 0.1.9
@@ -35,5 +35,5 @@ dependencies:
 - name: traefik
   repository: https://traefik.github.io/charts
   version: 42.3.0
-digest: sha256:0ed0e370e95b688c9c14f9695ede2a654ac0c6e8ed6fd6d545e0356ab25fac57
-generated: "2026-11-29T08:31:11.498407+08:00"
+digest: sha256:3a7cd6683a3ac3c920850f9881eb786d30cf453c59d5ee2060bc8267e7f2c02f
+generated: "2026-12-23T20:49:05.189156+08:00"
