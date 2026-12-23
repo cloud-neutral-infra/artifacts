@@ -1,0 +1,42 @@
+dependencies:
+- name: gitea
+  repository: file://./charts/gitea
+  version: 1.0.1
+- name: harbor
+  repository: file://./charts/harbor
+  version: 1.0.1
+- name: silo
+  repository: file://./charts/silo
+  version: 1.0.1
+- name: cmdb
+  repository: file://./charts/cmdb
+  version: 1.0.1
+- name: observability-stack
+  repository: file://./charts/observability-stack
+  version: 1.7.0
+- name: grafana
+  repository: file://./charts/grafana
+  version: 1.2.1
+- name: observability-agent
+  repository: file://./charts/observability-agent
+  version: 1.3.1
+- name: vault-zitadel
+  repository: file://./charts/vault-zitadel
+  version: 1.1.0
+- name: pgvector
+  repository: file://./charts/pgvector
+  version: 1.0.1
+- name: pg-backup
+  repository: file://./charts/pg-backup
+  version: 1.0.1
+- name: ai-gateway
+  repository: file://./charts/ai-gateway
+  version: 1.0.1
+- name: platform-mcp
+  repository: file://./charts/platform-mcp
+  version: 1.0.2
+- name: caddy
+  repository: file://./charts/caddy
+  version: 0.1.1
+digest: sha256:2f3ac3805cb36e47d091564d79dee2d17a14211fb3b383200e39b15756b7cbd6
+generated: "2026-12-23T21:20:55.301784+08:00"
