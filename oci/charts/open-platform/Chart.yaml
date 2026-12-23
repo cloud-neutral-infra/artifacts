@@ -2,7 +2,7 @@ apiVersion: v2
 name: open-platform
 description: Cloud-Neutral Open Platform Umbrella Helm Chart aggregating core platform services (Caddy and the Zitadel server are optional, off by default)
 type: application
-version: 1.6.4
+version: 1.6.5
 appVersion: "2026.10"
 keywords:
   - platform-engineering
@@ -51,7 +51,7 @@ dependencies:
     repository: "file://./charts/grafana"
     condition: grafana.enabled
   - name: observability-agent
-    version: 1.3.0
+    version: 1.3.1
     repository: "file://./charts/observability-agent"
     condition: observability-agent.enabled
   - name: vault-zitadel
