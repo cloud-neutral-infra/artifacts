@@ -89,7 +89,7 @@ otelCollector:
   enabled: true
   fullnameOverride: observability-otel-collector
   image:
-    repository: ghcr.io/cloud-neutral-infra/otelcol-lite
+    repository: ghcr.io/shipyard-platform/otelcol-lite
     tag: "0.114.0"
     # Pin sha256 digest after GHCR publish.
     # Rollback: otel/opentelemetry-collector-contrib:0.114.0@sha256:37fa87091cfaaec7234a27e4e395a40c31c2bfaea97a349a4afef6d9e9681197
