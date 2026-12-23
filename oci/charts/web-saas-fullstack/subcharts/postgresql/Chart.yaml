@@ -2,7 +2,7 @@ apiVersion: v2
 name: web-saas-postgresql
 description: Persistent PostgreSQL StatefulSet with retained claims
 type: application
-version: 0.1.10
+version: 0.1.11
 appVersion: 0.1.0
 dependencies:
 - name: web-saas-common
